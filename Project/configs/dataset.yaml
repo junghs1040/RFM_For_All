@@ -1,0 +1,22 @@
+# 데이터셋 경로 및 robot_state 필드 순서
+# robot_state.json의 key 순서가 여기와 일치해야 RobotStateEncoder 입력이 일관된다.
+
+dataset_root: "./dataset"
+cache_dir: "./feature_cache"
+
+robot_state_fields:
+  - joint_1
+  - joint_2
+  - joint_3
+  - joint_4
+  - joint_5
+  - joint_6
+  - gripper_width
+
+# category_id -> 사람이 읽을 수 있는 이름 (participant 용, 코드에서는 int만 사용)
+category_vocabulary:
+  0: unknown
+  1: apple
+  2: basket
+  3: cup
+  4: block

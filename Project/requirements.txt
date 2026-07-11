@@ -1,0 +1,25 @@
+# ESA Decoder 학습에 필요한 패키지.
+# ⚠️ env_isaaclab conda 환경에는 torch(cu128)/transformers/isaacsim이 이미 설치되어 있으므로,
+#    그 환경을 재사용한다면 아래 중 pydantic/bitsandbytes/qwen-vl-utils 정도만 추가 설치하면 된다.
+#
+#    conda activate env_isaaclab
+#    pip install pydantic bitsandbytes qwen-vl-utils
+#
+# 별도 환경을 새로 만들 경우에만 아래 전체를 참고해서 설치하세요
+# (torch는 반드시 본인 CUDA에 맞는 휠을 https://pytorch.org 에서 설치할 것).
+
+# --- core (backbone + decoder 학습) ---
+transformers>=4.49         # Qwen2.5-VL 지원 (env_isaaclab에는 4.55.4)
+accelerate>=0.34
+qwen-vl-utils              # Qwen2.5-VL 이미지 전처리 helper
+bitsandbytes>=0.43         # 4bit(nf4) 양자화 (Windows는 최신 버전 필요)
+pydantic>=2.0              # ESA schema
+PyYAML>=6.0
+pillow>=9.0
+numpy
+
+# --- dev/test ---
+pytest>=7.0
+
+# --- 데이터 생성 (선택, Isaac Sim이 이미 있으면 불필요) ---
+# isaacsim / isaaclab  : 별도 설치 (https://isaac-sim.github.io/IsaacLab)

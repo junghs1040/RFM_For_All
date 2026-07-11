@@ -1,0 +1,38 @@
+# ===== 이 저장소는 Project/ 와 Document/ 만 포함한다 =====
+
+# --- 비밀정보 / 개인정보 (절대 커밋 금지) ---
+SlackNews/
+**/.env
+**/.env.*
+!**/.env.example
+*.key
+*secret*
+*credential*
+
+# --- 제3자 클론 / 대용량 (재배포 부적절) ---
+isaac-sim-mcp/
+
+# --- 루트의 그 외 폴더 (Project, Document만 올림) ---
+.obsidian/
+.agents/
+
+# --- Python 산출물 ---
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+venv/
+
+# --- 학습/시뮬레이션 생성물 (대용량, 재생성 가능) ---
+Project/dataset/
+Project/feature_cache/
+Project/checkpoints/
+Project/_isaac_smoke/
+Project/dataset_preview.png
+*.pt
+*.ckpt
+*.log
+
+# --- OS / 에디터 ---
+.DS_Store
+Thumbs.db

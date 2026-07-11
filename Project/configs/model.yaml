@@ -1,0 +1,27 @@
+# Qwen2.5-VL-3B backbone + ESA decoder 모델 설정
+# RTX 3070(8GB) 기준 기본값. VRAM에 여유가 있으면 max_pixels를 늘리세요.
+
+# Qwen2.5-VL-3B의 text backbone hidden size. train_esa.py는 Qwen을 로드하지 않고
+# 캐시된 feature만 쓰므로, decoder/encoder 입력 차원을 맞추기 위해 명시적으로 적어둔다.
+vlm_hidden_dim: 2048
+
+backbone:
+  model_id: "Qwen/Qwen2.5-VL-3B-Instruct"
+  load_in_4bit: true
+  min_pixels: 200704   # 256 * 28 * 28
+  max_pixels: 501760   # 640 * 28 * 28
+  hidden_layer: -1     # 마지막 layer hidden state 사용
+
+esa_decoder:
+  hidden_dim: 512
+  num_layers: 4
+  num_heads: 8
+  dropout: 0.1
+
+object_encoder:
+  hidden_dim: 512
+  num_categories: 64
+  category_embed_dim: 32
+
+robot_encoder:
+  hidden_dim: 512

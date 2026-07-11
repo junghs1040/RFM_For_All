@@ -1,0 +1,19 @@
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# 학습 산출물 / 대용량 데이터
+dataset/
+feature_cache/
+checkpoints/
+*.pt
+*.ckpt
+
+# Isaac 데이터 생성 산출물 / 로그
+_isaac_smoke/
+_isaac_smoke.log
+_datagen.log
+
+# 로컬 환경
+.venv/
+.env
