@@ -43,6 +43,76 @@ def add_esa_camera(env_cfg, width: int = 224, height: int = 224) -> None:
     )
 
 
+def set_scene_object(env_cfg, object_type: str = "cube") -> str:
+    """Lift 태스크의 대상 물체(scene.object)를 다른 것으로 교체한다 (in-place).
+
+    nucleus 다운로드가 필요 없는 절차적 도형으로 교체해 재현성/속도를 확보한다.
+    반환값은 semantic class 이름(색/모양 구분용, tag_scene_semantics와 datagen category에 사용).
+
+    반드시 tag_scene_semantics 보다 먼저 호출해야 한다 (spawn을 통째로 교체하므로).
+    """
+
+    import isaaclab.sim as sim_utils
+    from isaaclab.assets import RigidObjectCfg
+    from isaaclab.sim.schemas.schemas_cfg import RigidBodyPropertiesCfg
+
+    if object_type == "cube":
+        return "cube"  # 기본값은 그대로 둔다 (원래 DexCube 유지)
+
+    rigid_props = RigidBodyPropertiesCfg(
+        solver_position_iteration_count=16,
+        solver_velocity_iteration_count=1,
+        max_angular_velocity=1000.0,
+        max_linear_velocity=1000.0,
+        max_depenetration_velocity=5.0,
+        disable_gravity=False,
+    )
+    mass_props = sim_utils.MassPropertiesCfg(mass=0.1)
+    collision_props = sim_utils.CollisionPropertiesCfg()
+
+    # 도형별 spawn + 시작 높이(z) + 색
+    shapes = {
+        "sphere": (
+            sim_utils.SphereCfg(radius=0.03),
+            0.04,
+            (0.1, 0.5, 0.9),  # 파랑
+        ),
+        "cone": (
+            sim_utils.ConeCfg(radius=0.03, height=0.08),
+            0.05,
+            (0.9, 0.4, 0.1),  # 주황
+        ),
+        "cylinder": (
+            sim_utils.CylinderCfg(radius=0.03, height=0.08),
+            0.05,
+            (0.2, 0.8, 0.3),  # 초록
+        ),
+        "capsule": (
+            sim_utils.CapsuleCfg(radius=0.025, height=0.06),
+            0.05,
+            (0.8, 0.2, 0.7),  # 자주
+        ),
+    }
+    if object_type not in shapes:
+        raise ValueError(
+            f"지원하지 않는 object_type: {object_type}. "
+            f"가능: cube, {', '.join(shapes)}"
+        )
+
+    shape_cfg, init_z, color = shapes[object_type]
+    shape_cfg.rigid_props = rigid_props
+    shape_cfg.mass_props = mass_props
+    shape_cfg.collision_props = collision_props
+    shape_cfg.visual_material = sim_utils.PreviewSurfaceCfg(diffuse_color=color)
+
+    env_cfg.scene.object = RigidObjectCfg(
+        prim_path="{ENV_REGEX_NS}/Object",
+        init_state=RigidObjectCfg.InitialStateCfg(pos=[0.5, 0.0, init_z], rot=[1, 0, 0, 0]),
+        spawn=shape_cfg,
+    )
+    return object_type
+
+
 def tag_scene_semantics(env_cfg, object_class: str = "cube") -> None:
     """씬 객체에 semantic class 태그를 붙인다 (in-place).
 

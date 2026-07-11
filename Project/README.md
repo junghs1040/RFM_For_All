@@ -1,169 +1,309 @@
-# Shared VLM Backbone + ESA Decoder (Qwen2.5-VL-3B)
+# RFM ESA: Shared VLM Backbone + Typed Action Decoder
 
-`Document/RFM_For_All/03.2`의 **"Shared VLM Backbone + ESA 전용 decoder"** 구조를 구현한 코드다.
+이 프로젝트는 RGB 이미지, 자연어 명령, 로봇 상태를 입력받아 로봇이 실행할 수 있는
+`ExecutableSemanticAction`(ESA)을 예측하는 연구용 파이프라인입니다.
 
-frozen **Qwen2.5-VL-3B**이 장면·명령을 이해해 multimodal hidden state를 만들고, 그 위에
-작은 **ESA Query Decoder**가 **Executable Semantic Action(ESA)** — 대상 객체, 기능적 부위,
-목표 상태 전이, 접촉/힘 전략, 성공·실패·복구 조건 — 을 typed output으로 생성한다.
+Frozen `Qwen2.5-VL-3B`에서 멀티모달 feature를 추출하고, 작은 ESA Query Decoder가
+대상 객체, 행동 종류, 접촉 방식, 접근 기하, 힘 전략, 성공·실패 조건과 복구 전략을
+typed output으로 예측합니다. 최종 출력은 Pydantic 스키마와 논리 규칙으로 검증한 뒤
+JSON/YAML 형태로 Motion Executor에 전달할 수 있습니다.
 
+## 현재 구현 범위
+
+- Qwen2.5-VL-3B frozen/4-bit feature 추출
+- VLM hidden-state 디스크 캐싱
+- 객체 mask ROI, 3D 위치·크기, category 기반 object token 생성
+- 관절 상태 기반 robot token 생성
+- 11개 learnable query와 typed prediction head
+- 객체 pointer, 분류, 회귀, multi-label loss
+- 필드별 partial supervision mask
+- ESA Pydantic 스키마, tensor compiler, 논리 validator
+- toy dataset 및 Isaac Lab 기반 RGB-D/segmentation 데이터 생성
+- Isaac Sim MCP 확장 headless 실행기
+- 단위 테스트와 end-to-end smoke test
+
+아직 Motion Executor, 실제 grasp trajectory, force/tactile supervision, distractor가 포함된
+다중 객체 장면은 구현 범위에 포함되지 않습니다.
+
+## 아키텍처
+
+```text
+RGB + instruction
+        |
+        v
+Qwen2.5-VL-3B (frozen, NF4 4-bit)
+        |
+        +-- multimodal hidden states -------------------+
+        |                                               |
+object masks + pose + size + category                   |
+        |                                               |
+        v                                               |
+ObjectTokenEncoder                                      |
+                                                        v
+robot joint state -> RobotStateEncoder -> ESA Query Decoder
+                                              |
+                                              +-- target/effect object pointer
+                                              +-- action/part/contact/force classes
+                                              +-- approach direction/distance/orientation
+                                              +-- success/failure predicates
+                                              +-- recovery strategy
+                                              |
+                                              v
+                                    compile_esa + validate_esa
+                                              |
+                                              v
+                                  ExecutableSemanticAction
 ```
-RGB + 명령 + robot state
-        │
-        ▼
-  Qwen2.5-VL-3B (frozen, 4bit)        ← models/qwen_backbone.py
-        │  multimodal hidden states
-        ├───────────────┬───────────────┐
-        ▼               ▼               ▼
-  vision patch grid   object tokens   robot token
-        │        (models/object_encoder.py, robot_state_encoder.py)
-        └───────────────┴───────────────┘
-                        ▼
-             ESA Query Decoder            ← models/esa_decoder.py
-       (learnable query + cross-attention + typed heads)
-                        ▼
-             Typed ESA Compiler           ← esa/compiler.py + esa/validator.py
-                        ▼
-          ExecutableSemanticAction (YAML/JSON)  → Motion Executor(별도)
-```
 
-## 왜 이 구조인가 (RTX 3070 8GB 목표)
+Backbone feature는 학습 전에 한 번만 계산합니다. 반복 학습에서는 Qwen을 GPU에 올리지
+않고 Object/Robot Encoder와 ESA Decoder만 학습하므로 8GB VRAM 환경에서도 실험할 수
+있도록 설계했습니다.
 
-- **Backbone은 완전히 얼린다.** ESA decoder만 학습하므로 로봇 데이터가 적어도 되고,
-  VRAM 부담이 작다 (`03.2.md` 6절 1단계).
-- **Feature caching.** 이미지+명령은 학습 중 바뀌지 않으므로 Qwen forward를 1회만 하고
-  hidden state를 디스크에 캐싱한다. 학습 루프(`train_esa.py`)는 Qwen을 아예 로드하지 않아
-  8GB에서도 decoder를 빠르게 반복 학습할 수 있다 (`03.2.md` 9.1절).
-- **4bit(nf4) 양자화.** 캐싱/추론 시 Qwen2.5-VL-3B 가중치를 ~2GB로 줄인다.
+## 디렉터리 구조
 
-## 디렉토리 구조
-
-```
+```text
 Project/
-├── esa/                     # ESA 표현 계층 (시뮬레이터/토치 독립)
-│   ├── ontology.py          #   discrete class enum + part vocabulary + consistency rule
-│   ├── schema.py            #   ExecutableSemanticAction (pydantic)
-│   ├── validator.py         #   논리 일관성 검사
-│   └── compiler.py          #   decoder tensor 출력 -> ESA 객체 조립
-├── models/
-│   ├── qwen_backbone.py     # Qwen2.5-VL-3B frozen wrapper (4bit, hidden state 추출)
-│   ├── object_encoder.py    # object token (masked ROI pooling + pose/size/category)
-│   ├── robot_state_encoder.py
-│   ├── esa_decoder.py       # learnable query + Transformer decoder + typed heads
-│   ├── losses.py            # multi-task loss (partial-label masking 지원)
-│   └── training_step.py     # batch 학습 step 공통 로직
-├── data/
-│   ├── esa_dataset.py       # EsaEpisodeDataset / CachedEsaDataset
-│   ├── feature_cache.py     # frozen VLM hidden state 캐싱
-│   ├── collate.py           # 가변 길이 padding + label 조립
-│   └── README.md            # 디스크 포맷 스펙
-├── sim/
-│   ├── isaac_esa_datagen.py # Isaac Lab 데이터 생성 루프 (스캐폴드)
-│   └── esa_label_utils.py   # 자동 label 추출 순수 함수 (테스트 가능)
-├── scripts/
-│   ├── make_toy_dataset.py         # 파이프라인 검증용 toy 데이터
-│   ├── smoke_test_decoder.py       # decoder 단독 forward/backward/compile
-│   ├── smoke_test_pipeline.py      # dataset->collate->decoder->loss 수렴 확인
-│   ├── smoke_test_train_config.py  # configs/*.yaml 배선 검증
-│   ├── cache_vlm_features.py       # [1] Qwen feature 캐싱
-│   └── train_esa.py                # [2] ESA decoder 학습
-├── configs/                 # model.yaml / dataset.yaml / train.yaml
-└── tests/                   # pytest (17 tests)
+├── configs/                 모델, 데이터셋, 학습 설정
+├── data/                    episode loader, feature cache, batch collate
+├── esa/                     ontology, Pydantic schema, compiler, validator
+├── models/                  Qwen wrapper, object/robot encoder, decoder, loss
+├── scripts/                 캐싱, 학습, toy data, smoke test, 데이터 확인 도구
+├── sim/                     Isaac Lab 데이터 생성 및 MCP 실행기
+├── tests/                   pytest 단위·회귀 테스트
+└── requirements.txt
 ```
 
-## 빠른 시작
+주요 파일:
 
-기존 `env_isaaclab` conda 환경 재사용 (torch cu128 + transformers 4.55 + Isaac Sim 이미 설치됨):
+- `models/qwen_backbone.py`: frozen Qwen2.5-VL feature extractor
+- `models/object_encoder.py`: masked ROI pooling 기반 object token
+- `models/esa_decoder.py`: learnable query Transformer decoder와 typed heads
+- `models/training_step.py`: padding, encoder, decoder, label, loss 통합 경로
+- `esa/schema.py`: 최종 `ExecutableSemanticAction` 계약
+- `data/esa_dataset.py`: episode 디스크 포맷 loader
+- `sim/isaac_esa_datagen.py`: 단일 물체 Isaac Lab 데이터 생성
+- `sim/datagen_multi_object.py`: 한 세션에서 여러 도형 종류를 순차 생성
 
-```bash
+## 환경 구성
+
+권장 환경은 Python 3.11, CUDA 지원 PyTorch, Isaac Sim 5.0과 Isaac Lab이 설치된
+`env_isaaclab` Conda 환경입니다.
+
+```powershell
+cd Project
 conda activate env_isaaclab
-pip install pydantic bitsandbytes qwen-vl-utils   # 부족한 것만
+pip install -r requirements.txt
 ```
 
-### 1. 시뮬레이터 없이 파이프라인 검증 (Qwen 다운로드 불필요)
+Isaac Sim/Isaac Lab은 `requirements.txt`에 포함되지 않으며 별도로 설치해야 합니다.
+Qwen feature caching에는 `transformers`, `bitsandbytes`, `qwen-vl-utils`와 모델 다운로드가
+필요합니다. 단위 테스트와 더미 smoke test는 Qwen 모델 다운로드 없이 실행할 수 있습니다.
 
-```bash
-python scripts/smoke_test_decoder.py        # decoder 단독
-python scripts/smoke_test_pipeline.py        # 전체 파이프라인 + loss 수렴
-python scripts/smoke_test_train_config.py    # configs 배선
-python -m pytest tests/ -q                    # 단위 테스트 17개
+## 빠른 검증
+
+프로젝트 루트(`Project/`)에서 실행합니다.
+
+```powershell
+python -m pytest tests -q
+python scripts/smoke_test_decoder.py
+python scripts/smoke_test_pipeline.py
+python scripts/smoke_test_train_config.py
 ```
 
-### 2. 실제 학습 (Qwen2.5-VL-3B)
+현재 테스트 스위트는 20개 항목을 수집하며 다음을 검증합니다.
 
-```bash
-# (a) 데이터 준비: 아래 3의 Isaac Lab 또는 make_toy_dataset.py로 dataset/ 생성
+- ESA 스키마와 논리 일관성 규칙
+- Decoder 출력 shape와 backward pass
+- padded object가 attention과 pointer 결과에 유입되지 않는지 여부
+- partial-label loss
+- bf16 Qwen cache와 fp32 decoder 간 dtype 변환
+- episode writer/loader round trip
+
+## 데이터셋 포맷
+
+```text
+dataset/
+└── episodes/
+    └── ep_0000/
+        ├── rgb.png
+        ├── instruction.txt
+        ├── robot_state.json
+        ├── objects.json
+        ├── masks/
+        │   └── object_1.png
+        └── esa_label.json
+```
+
+`objects.json`의 객체 순서는 decoder의 pointer 후보 순서가 됩니다. 학습 시 대상 없음과
+모호함을 표현하는 `NONE` token이 자동으로 마지막에 추가됩니다.
+
+`esa_label.json` 예시:
+
+```json
+{
+  "action_type": "grasp_and_lift",
+  "target_object_id": "apple_1",
+  "functional_region": {"semantic_part": "lateral_surface"},
+  "desired_effect": {"predicate": "held_by", "object": "gripper_1"},
+  "contact": {"mode": "bilateral"},
+  "approach": {
+    "direction_object_frame": [-1.0, 0.0, 0.0],
+    "precontact_distance_m": 0.08,
+    "orientation_6d": [1, 0, 0, 0, 1, 0]
+  },
+  "force": {"objective": "minimum_stable_force"},
+  "success_predicates": ["object_follows_gripper"],
+  "failure_predicates": ["object_dropped"],
+  "recovery": {"default": "open_and_regrasp"},
+  "available_labels": {
+    "target": true,
+    "action": true,
+    "part": true,
+    "effect_predicate": true,
+    "effect_object": false,
+    "contact": true,
+    "force": true,
+    "recovery": true,
+    "geometry": false,
+    "predicates": true
+  }
+}
+```
+
+`available_labels[field]`가 `false`인 필드는 해당 sample의 loss에서 제외됩니다. 이를 통해
+geometry나 force label이 없는 공개 데이터셋도 나머지 field 학습에 사용할 수 있습니다.
+
+자세한 포맷은 `data/README.md`를 참고하세요.
+
+## 데이터 생성
+
+### Toy dataset
+
+모델 다운로드와 Isaac Sim 없이 데이터 경로를 검증할 수 있습니다.
+
+```powershell
 python scripts/make_toy_dataset.py --root ./dataset --num-episodes 40
-
-# (b) frozen Qwen으로 feature 캐싱 (처음 1회, GPU 필요 — 4bit로 ~2GB)
-python scripts/cache_vlm_features.py --config configs/dataset.yaml --model-config configs/model.yaml
-
-# (c) ESA decoder 학습 (Qwen 로드 안 함, 8GB에서 가벼움)
-python scripts/train_esa.py
 ```
 
-### 3. Isaac Lab으로 학습 데이터 생성 (동작 검증됨)
+### Isaac Lab 단일 물체 데이터
 
-`env_isaaclab` 환경에서 실제로 실행되는 것을 확인했다 (RTX 3070, 헤드리스).
-먼저 렌더링/카메라 파이프라인만 스모크 테스트한 뒤 데이터를 생성한다:
+RGB, depth, instance segmentation, simulator ground-truth pose를 사용해 정적
+perception/grounding episode를 생성합니다.
 
-```bash
-# (a) 카메라 파이프라인 스모크 (RGB/depth/instance-seg 1프레임 읽고 미리보기 저장)
-#     ⚠️ conda run은 출력을 버퍼링하므로 env python을 직접 -u로 부르는 것을 권장
-"$CONDA/envs/env_isaaclab/python.exe" -u sim/smoke_test_isaac_camera.py --headless --out ./_isaac_smoke
-
-# (b) perception/grounding 데이터 생성 (물체 위치 무작위화, pick 정책 불필요)
-"$CONDA/envs/env_isaaclab/python.exe" -u sim/isaac_esa_datagen.py --num-episodes 50 --output ./dataset --headless
+```powershell
+python sim/isaac_esa_datagen.py `
+  --num-episodes 50 `
+  --output ./dataset `
+  --headless
 ```
 
-핵심 구조: 기존 `Isaac-Lift-Cube-Franka-v0` scene에 `sim/esa_camera_cfg.py`로
-**RGB-D + instance segmentation 카메라**(`add_esa_camera`)와 **semantic 태그**
-(`tag_scene_semantics`)를 추가한다.
+현재 이 경로에는 실제 grasp 정책이 없습니다. 접근 방향은 top-down 휴리스틱이며
+`available_labels.geometry=false`로 저장됩니다.
 
-> **중요(실측으로 확인한 함정)**: 객체에 `spawn.semantic_tags`가 없으면
-> `instance_segmentation_fast`의 `idToLabels`가 `{BACKGROUND, UNLABELLED}`뿐이라
-> 객체를 구분할 수 없다. `tag_scene_semantics`로 `[("class","cube")]`를 붙여야
-> `idToLabels`에 `.../Object`, `.../Robot`이 나타나 object별 mask를 뽑을 수 있다.
+### 여러 도형 종류 데이터
 
-`sim/isaac_esa_datagen.py`가 하는 일 (문서 03.2 Stage A: robot trajectory 불필요):
-- `camera.data.output["instance_segmentation_fast"]`에서 `.../Object` instance id로 target mask 추출
-- `camera.data.output["distance_to_image_plane"]` + intrinsics로 size 근사 (`esa_label_utils.depth_to_point_cloud`)
-- `scene["object"].data.root_pos_w`(sim ground truth)를 robot base 기준으로 변환해 center_3d
-- 자동 ESA 라벨(target/action/effect/contact/force/success) 조립 후 `write_episode`로 저장
+Isaac Sim을 한 번만 시작하고 도형 종류별로 환경을 재생성합니다.
 
-생성된 데이터는 `EsaEpisodeDataset` → `build_batch_labels`까지 라운드트립을 검증했다
-(target pointer가 cube를 정확히 가리키고, mask 비어있지 않음 확인).
-
-**아직 heuristic인 부분**: 정적 씬이라 `approach.direction_object_frame`은 top-down 고정값이고
-`available_labels.geometry=false`로 학습에서 제외된다. 실제 접근 방향(문서 Stage C)은
-pick 정책을 붙여 EE 궤적에서 `approach_direction_from_trajectory`로 유도할 때 활성화한다.
-pointer 학습에 물체를 늘리려면 scene에 distractor + domain randomization을 추가한다.
-
-## 데이터셋·시뮬레이터 전략 요약 (`03.2.md` 14~19절)
-
-ESA는 raw action만 있는 기존 데이터셋으로는 부족하고, 5가지 경로를 **혼합**한다:
-
-| 경로 | 얻는 것 | 이 repo에서 |
-|---|---|---|
-| **A. Teleoperation** | 실제 force/tactile, 실패·복구 | (향후) Isaac Lab teleop |
-| **B. 자동 라벨 추출** | approach dir, contact mode, phase, success | `sim/esa_label_utils.py` |
-| **C. VLM pseudo-label** | action type, part 이름, effect, paraphrase | (향후) Qwen structured output |
-| **D. Simulation** | mask, depth, pose, contact force, feasibility | `sim/isaac_esa_datagen.py` |
-| **E. 공개 데이터셋** | target, instruction, approach (partial) | loss masking으로 결합 |
-
-핵심 원칙 (`03.2.md` 32절):
-- **실패 데이터를 버리지 않는다** — success/failure predicate·recovery 학습에 필수.
-- **정확한 force 값은 라벨하지 않는다** — 전략 class만. 실제 힘은 controller가 결정.
-- **문자열이 아니라 pointer로 grounding** — target은 scene object_id를 직접 가리킨다.
-- **Simulation은 geometry/structure pretraining, 실제 force는 real data로 보정.**
-
-## 다음 단계 (문서 로드맵 대비)
-
-- [x] ESA schema/decoder/loss + frozen Qwen backbone + feature cache (03.2 Stage B)
-- [x] 학습 파이프라인 + toy 검증
-- [ ] Isaac Lab 카메라 태스크 완성 → 실제 데이터 생성 (03.2 Stage C: geometry)
-- [ ] Qwen pseudo-annotation으로 part/effect label 보강 (경로 C)
-- [ ] LoRA 적응 (03.2 Stage E) — 별도 backbone wrapper 필요
-- [ ] Motion Executor 연결 (`Document/RFM_For_All/04. Motion Executor.md`)
+```powershell
+python sim/datagen_multi_object.py `
+  --headless `
+  --episodes 3 `
+  --objects sphere cone cylinder capsule `
+  --output ./dataset_multi
 ```
 
-참고: `Document/RFM_For_All/`의 01~04 노트가 설계 근거다. 특히 `03.2`가 이 구현의 명세.
+출력은 `dataset_multi/<object_type>/episodes/`로 분리됩니다. 이 스크립트의
+“multi-object”는 여러 종류를 한 세션에서 순차 생성한다는 뜻이며, 한 장면에 여러 객체와
+distractor를 동시에 배치하는 구현은 아닙니다.
+
+### 생성 데이터 확인
+
+PNG 파일로 dataset mask와 bounding box를 확인하려면 다음 명령을 사용할 수 있습니다.
+
+```powershell
+python scripts/visualize_dataset.py --root ./dataset --out ./dataset_preview.png --num 4
+```
+
+## Feature cache 생성
+
+`configs/dataset.yaml`의 `dataset_root`와 `cache_dir`을 확인한 뒤 실행합니다.
+
+```powershell
+python scripts/cache_vlm_features.py `
+  --config configs/dataset.yaml `
+  --model-config configs/model.yaml
+```
+
+Qwen, 이미지, 명령, `min_pixels`/`max_pixels` 설정을 변경하면 cache를 다시 만들어야 합니다.
+기존 cache를 덮어쓰려면 `--overwrite`를 사용합니다.
+
+## ESA Decoder 학습
+
+Feature cache 생성 후 실행합니다.
+
+```powershell
+python scripts/train_esa.py `
+  --dataset-config configs/dataset.yaml `
+  --model-config configs/model.yaml `
+  --train-config configs/train.yaml
+```
+
+기본 설정:
+
+- VLM hidden dimension: 2048
+- Decoder hidden dimension: 512
+- Transformer decoder: 4 layers, 8 heads
+- Batch size: 4
+- Gradient accumulation: 8
+- Effective batch size: 32
+- Epochs: 30
+- Optimizer: AdamW, learning rate `1e-4`
+
+Checkpoint는 기본적으로 `checkpoints/esa_decoder_epochXXX.pt`에 저장되며 Object Encoder,
+Robot Encoder, ESA Decoder state와 decoder config를 포함합니다.
+
+## Isaac Sim MCP 실행
+
+MCP는 학습 파이프라인과 독립적인 개발·제어 도구입니다. `../isaac-sim-mcp` 확장을
+Isaac Sim 5.0에 로드하고 `localhost:8766` socket server를 시작합니다.
+
+```powershell
+python sim/launch_isaac_mcp.py --headless
+```
+
+다른 위치에 MCP 저장소가 있다면 다음과 같이 지정합니다.
+
+```powershell
+python sim/launch_isaac_mcp.py `
+  --headless `
+  --ext-folder C:/path/to/isaac-sim-mcp
+```
+
+로그에 아래 문구가 나타나면 준비된 상태입니다.
+
+```text
+Isaac Sim MCP server started on localhost:8766
+```
+
+Claude Code와 Codex가 같은 extension server에 연결할 수 있지만, 장면을 변경하는 명령은
+동시에 보내지 않는 것이 안전합니다.
+
+## 설정 파일
+
+- `configs/model.yaml`: backbone 해상도, 4-bit 여부, encoder/decoder dimension
+- `configs/dataset.yaml`: dataset/cache 경로, robot state field, category vocabulary
+- `configs/train.yaml`: batch, gradient accumulation, optimizer, epoch, checkpoint
+
+모든 상대 경로는 `Project/`에서 실행하는 것을 기준으로 합니다.
+
+## 현재 한계와 다음 단계
+
+- 정적 scene 기반 데이터로 실제 grasp 성공·실패 trajectory가 없음
+- approach geometry는 휴리스틱이며 학습 mask에서 제외됨
+- force/contact는 material prior와 규칙 기반 label 중심
+- 여러 객체가 동시에 등장하는 target grounding/distractor 데이터가 없음
+- Qwen backbone은 완전 고정되어 있으며 LoRA 경로는 아직 없음
+- ESA를 로봇 제어 명령으로 변환하는 Motion Executor가 아직 연결되지 않음
+
+권장 다음 단계는 distractor가 있는 multi-object scene, 실제 pick policy trajectory,
+contact/force signal, 실패·복구 episode, Motion Executor 순으로 확장하는 것입니다.
