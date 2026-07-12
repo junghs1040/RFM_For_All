@@ -22,14 +22,19 @@ __pycache__/
 *.pyc
 .pytest_cache/
 .venv/
+.venv-mujoco/
 venv/
 
 # --- 학습/시뮬레이션 생성물 (대용량, 재생성 가능) ---
 Project/dataset/
 Project/dataset_multi/
+Project/dataset_scenarios/
+Project/_mujoco_scenarios_smoke/
 Project/feature_cache/
 Project/checkpoints/
 Project/_isaac_smoke/
+Project/_mujoco_dataset_smoke/
+Project/outputs/
 Project/*_preview.png
 *.pt
 *.ckpt

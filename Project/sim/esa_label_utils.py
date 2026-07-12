@@ -73,14 +73,12 @@ def depth_to_point_cloud(
     intrinsics: {"fx", "fy", "cx", "cy"}. 반환: [M, 3] (카메라 좌표).
     """
 
-    ys, xs = np.nonzero(mask > 0)
-    zs = depth[ys, xs]
-    valid = zs > 0
-    xs, ys, zs = xs[valid], ys[valid], zs[valid]
+    # Backward-compatible wrapper. New code should use perception.rgbd_geometry,
+    # which also reports valid-depth ratio and supports calibrated transforms.
+    from perception.rgbd_geometry import depth_to_point_cloud as _depth_to_point_cloud
 
-    x_cam = (xs - intrinsics["cx"]) * zs / intrinsics["fx"]
-    y_cam = (ys - intrinsics["cy"]) * zs / intrinsics["fy"]
-    return np.stack([x_cam, y_cam, zs], axis=-1)
+    points, _ = _depth_to_point_cloud(depth, mask, intrinsics)
+    return points
 
 
 def write_episode(
@@ -90,6 +88,9 @@ def write_episode(
     objects: list[dict],
     robot_state: dict,
     esa_label: dict,
+    *,
+    depth: np.ndarray | None = None,
+    camera: dict | None = None,
 ) -> Path:
     """data/esa_dataset.py가 읽는 디스크 포맷으로 한 에피소드를 저장한다.
 
@@ -102,6 +103,15 @@ def write_episode(
     (ep_dir / "masks").mkdir(parents=True, exist_ok=True)
 
     Image.fromarray(rgb).save(ep_dir / "rgb.png")
+    if depth is not None:
+        depth = np.asarray(depth, dtype=np.float32)
+        if depth.shape != rgb.shape[:2]:
+            raise ValueError(f"depth shape {depth.shape} must match RGB shape {rgb.shape[:2]}")
+        np.save(ep_dir / "depth.npy", depth)
+    if camera is not None:
+        (ep_dir / "camera.json").write_text(
+            json.dumps(camera, ensure_ascii=False, indent=2), encoding="utf-8"
+        )
     (ep_dir / "instruction.txt").write_text(
         esa_label.get("instruction", "target object를 집어라"), encoding="utf-8"
     )
@@ -110,15 +120,26 @@ def write_episode(
     for obj in objects:
         mask_path = f"masks/{obj['object_id']}.png"
         Image.fromarray(obj["mask"]).save(ep_dir / mask_path)
-        objects_json.append(
-            {
+        object_json = {
                 "object_id": obj["object_id"],
                 "category_id": obj["category_id"],
                 "mask_path": mask_path,
                 "center_3d": list(obj["center_3d"]),
                 "size_xyz": list(obj["size_xyz"]),
+                "coordinate_frame": obj.get("coordinate_frame", "robot_base"),
+                "position_uncertainty": float(obj.get("position_uncertainty", 0.0)),
+                "depth_valid_ratio": float(obj.get("depth_valid_ratio", 1.0)),
+                "visibility": float(obj.get("visibility", 1.0)),
+                "geometry_confidence": float(obj.get("geometry_confidence", 1.0)),
             }
-        )
+        if obj.get("point_cloud") is not None:
+            point_cloud_path = f"point_clouds/{obj['object_id']}.npy"
+            (ep_dir / "point_clouds").mkdir(exist_ok=True)
+            np.save(ep_dir / point_cloud_path, np.asarray(obj["point_cloud"], dtype=np.float32))
+            object_json["point_cloud_path"] = point_cloud_path
+        if obj.get("reachability") is not None:
+            object_json["reachability"] = obj["reachability"]
+        objects_json.append(object_json)
 
     with open(ep_dir / "objects.json", "w", encoding="utf-8") as f:
         json.dump(objects_json, f, ensure_ascii=False, indent=2)

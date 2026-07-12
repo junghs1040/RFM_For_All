@@ -1,4 +1,4 @@
-"""Isaac Sim을 띄우고 isaac.sim.mcp_extension을 활성화해 localhost:8766 서버를 연다.
+"""LEGACY OPTIONAL: Isaac Sim MCP extension launcher.
 
 isaac-sim-mcp는 2단계 구조다:
   - (이 스크립트) Isaac Sim 내부 extension -> localhost:8766에서 대기

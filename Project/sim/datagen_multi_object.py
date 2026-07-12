@@ -1,4 +1,6 @@
-"""여러 물체(object_type)로 ESA 데이터를 생성한다 -- 한 번의 Isaac Sim 세션에서.
+"""LEGACY OPTIONAL: 한 번의 Isaac Sim 세션에서 여러 물체 데이터를 생성한다.
+
+신규 데이터 생성의 기본 경로는 sim/mujoco_esa_datagen.py이다.
 
 sim/isaac_esa_datagen.py를 물체별로 반복 실행하면 Isaac Sim 기동(수 분)이 매번 반복되므로,
 이 스크립트는 SimulationApp을 한 번만 띄우고 object_type마다 env를 재생성해 에피소드를 만든다.
@@ -42,10 +44,16 @@ def main() -> None:
     import isaaclab_tasks  # noqa: F401
     from isaaclab_tasks.utils import parse_env_cfg
 
-    from sim.esa_camera_cfg import add_esa_camera, set_scene_object, tag_scene_semantics
+    from sim.esa_camera_cfg import (
+        add_esa_camera,
+        camera_intrinsics_from_sensor,
+        set_scene_object,
+        tag_scene_semantics,
+    )
     from sim.esa_label_utils import write_episode
     from sim.isaac_esa_datagen import (
         _build_esa_label,
+        _camera_metadata,
         _extract_objects,
         _read_camera_frame,
         _read_robot_state,
@@ -93,6 +101,11 @@ def main() -> None:
                 objects=objects,
                 robot_state=robot_state,
                 esa_label=esa_label,
+                depth=frame["depth"],
+                camera=_camera_metadata(
+                    env,
+                    camera_intrinsics_from_sensor(env.unwrapped.scene["esa_camera"]),
+                ),
             )
             print(f"[{object_type}] saved episode {generated}")
             generated += 1

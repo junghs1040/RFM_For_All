@@ -50,6 +50,18 @@ def validate_esa(esa: ExecutableSemanticAction) -> ValidationResult:
     }:
         errors.append("push action expects push_contact or sliding_contact mode.")
 
+    if esa.action_type is ActionType.PRESS and esa.contact.mode is not ContactMode.PUSH_CONTACT:
+        errors.append("press action expects push_contact mode.")
+
+    if esa.action_type is ActionType.WIPE and esa.contact.mode is not ContactMode.SLIDING_CONTACT:
+        errors.append("wipe action expects sliding_contact mode.")
+
+    if esa.action_type is ActionType.OPEN and esa.contact.mode not in {
+        ContactMode.PULL_CONTACT,
+        ContactMode.BILATERAL,
+    }:
+        errors.append("open action expects pull_contact or bilateral mode.")
+
     if not (0.0 <= esa.force.force_range_normalized_min <= esa.force.force_range_normalized_max <= 1.0):
         errors.append("force_range_normalized min/max out of order or out of range.")
 

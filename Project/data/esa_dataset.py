@@ -41,6 +41,8 @@ class RawEsaSample:
     robot_state: torch.Tensor
     objects: list[ObjectRecord]
     esa_label: dict
+    depth: np.ndarray | None = None
+    camera: dict | None = None
 
 
 ALL_LABEL_FIELDS = [
@@ -85,6 +87,13 @@ class EsaEpisodeDataset(Dataset):
             mask_img = Image.open(mask_path).convert("L")
             mask = torch.from_numpy((np.asarray(mask_img) > 127).astype(np.float32))
 
+            point_cloud = None
+            if obj.get("point_cloud_path"):
+                point_cloud_path = (ep_dir / obj["point_cloud_path"]).resolve()
+                if ep_dir.resolve() not in point_cloud_path.parents:
+                    raise ValueError(f"point_cloud_path escapes episode directory: {point_cloud_path}")
+                point_cloud = torch.from_numpy(np.load(point_cloud_path).astype(np.float32))
+
             objects.append(
                 ObjectRecord(
                     object_id=obj["object_id"],
@@ -92,6 +101,12 @@ class EsaEpisodeDataset(Dataset):
                     mask=mask,
                     center_3d=tuple(obj["center_3d"]),
                     size_xyz=tuple(obj["size_xyz"]),
+                    coordinate_frame=obj.get("coordinate_frame", "robot_base"),
+                    position_uncertainty=float(obj.get("position_uncertainty", 0.0)),
+                    depth_valid_ratio=float(obj.get("depth_valid_ratio", 1.0)),
+                    visibility=float(obj.get("visibility", 1.0)),
+                    geometry_confidence=float(obj.get("geometry_confidence", 1.0)),
+                    point_cloud=point_cloud,
                 )
             )
         return objects
@@ -114,6 +129,11 @@ class EsaEpisodeDataset(Dataset):
         with open(ep_dir / "esa_label.json", encoding="utf-8") as f:
             esa_label = json.load(f)
 
+        depth_path = ep_dir / "depth.npy"
+        depth = np.load(depth_path).astype(np.float32) if depth_path.exists() else None
+        camera_path = ep_dir / "camera.json"
+        camera = json.loads(camera_path.read_text(encoding="utf-8")) if camera_path.exists() else None
+
         return RawEsaSample(
             episode_id=episode_id,
             image=image,
@@ -121,6 +141,8 @@ class EsaEpisodeDataset(Dataset):
             robot_state=robot_state,
             objects=objects,
             esa_label=esa_label,
+            depth=depth,
+            camera=camera,
         )
 
 

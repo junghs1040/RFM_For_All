@@ -24,6 +24,12 @@ class ObjectRecord:
     mask: torch.Tensor  # [H, W] float 0/1, 원본 이미지(rgb) 해상도 기준
     center_3d: tuple[float, float, float]
     size_xyz: tuple[float, float, float]
+    coordinate_frame: str = "robot_base"
+    position_uncertainty: float = 0.0
+    depth_valid_ratio: float = 1.0
+    visibility: float = 1.0
+    geometry_confidence: float = 1.0
+    point_cloud: torch.Tensor | None = None
 
 
 class ObjectTokenEncoder(nn.Module):
@@ -39,8 +45,10 @@ class ObjectTokenEncoder(nn.Module):
         self.none_token = nn.Parameter(torch.randn(hidden_dim) * 0.02)
 
         self.roi_proj = nn.Linear(vlm_patch_dim, hidden_dim)
+        # 3D pose/size와 함께 RGB-D 측정 품질을 넣는다. 좌표가 불확실한 객체를
+        # decoder가 확실한 metric observation과 동일하게 취급하지 않도록 하기 위함이다.
         self.pose_size_mlp = nn.Sequential(
-            nn.Linear(6, hidden_dim // 2),
+            nn.Linear(10, hidden_dim // 2),
             nn.GELU(),
             nn.Linear(hidden_dim // 2, hidden_dim // 2),
         )
@@ -83,10 +91,19 @@ class ObjectTokenEncoder(nn.Module):
             roi = self._masked_roi_pool(patch_grid, obj.mask.to(device))
             roi_feat = self.roi_proj(roi)
 
-            pose_size = torch.tensor(
-                [*obj.center_3d, *obj.size_xyz], dtype=torch.float32, device=device
+            pose_size_quality = torch.tensor(
+                [
+                    *obj.center_3d,
+                    *obj.size_xyz,
+                    obj.depth_valid_ratio,
+                    obj.visibility,
+                    min(max(obj.position_uncertainty / 0.1, 0.0), 1.0),
+                    obj.geometry_confidence,
+                ],
+                dtype=torch.float32,
+                device=device,
             )
-            pose_feat = self.pose_size_mlp(pose_size)
+            pose_feat = self.pose_size_mlp(pose_size_quality)
 
             cat_feat = self.category_embedding(
                 torch.tensor(obj.category_id, device=device)

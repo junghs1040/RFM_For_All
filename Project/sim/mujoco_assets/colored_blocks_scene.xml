@@ -1,0 +1,221 @@
+<mujoco model="colored blocks manipulator demo">
+  <compiler angle="radian" autolimits="true"/>
+  <option timestep="0.002" gravity="0 0 -9.81" integrator="implicitfast"/>
+
+  <visual>
+    <global offwidth="960" offheight="720"/>
+    <quality shadowsize="4096"/>
+    <headlight ambient="0.35 0.35 0.35" diffuse="0.75 0.75 0.75" specular="0.25 0.25 0.25"/>
+    <rgba haze="0.15 0.20 0.25 1"/>
+  </visual>
+
+  <asset>
+    <texture name="sky" type="skybox" builtin="gradient"
+             rgb1="0.72 0.82 0.92" rgb2="0.08 0.12 0.18" width="512" height="3072"/>
+    <texture name="floor_tex" type="2d" builtin="checker"
+             rgb1="0.22 0.24 0.27" rgb2="0.29 0.31 0.34" width="512" height="512"/>
+    <material name="floor_mat" texture="floor_tex" texrepeat="5 5" texuniform="true" reflectance="0.08"/>
+    <material name="table_mat" rgba="0.42 0.23 0.10 1" specular="0.2" shininess="0.25"/>
+    <material name="robot_dark" rgba="0.08 0.10 0.12 1" specular="0.55" shininess="0.75"/>
+    <material name="robot_light" rgba="0.86 0.88 0.90 1" specular="0.45" shininess="0.65"/>
+    <material name="gripper_mat" rgba="0.15 0.17 0.19 1" specular="0.3"/>
+    <material name="finger_pad_mat" rgba="0.035 0.035 0.035 1" specular="0.05" shininess="0.1"/>
+    <material name="red" rgba="0.92 0.08 0.08 1" specular="0.55" shininess="0.8"/>
+    <material name="blue" rgba="0.04 0.22 0.95 1" specular="0.55" shininess="0.8"/>
+    <material name="yellow" rgba="1.00 0.72 0.03 1" specular="0.55" shininess="0.8"/>
+    <material name="green" rgba="0.03 0.72 0.20 1" specular="0.55" shininess="0.8"/>
+    <material name="red_zone" rgba="0.95 0.12 0.12 0.55" specular="0.1"/>
+    <material name="blue_zone" rgba="0.10 0.30 0.95 0.55" specular="0.1"/>
+    <material name="fixture" rgba="0.52 0.56 0.62 1" specular="0.35" shininess="0.4"/>
+    <material name="fixture_dark" rgba="0.10 0.12 0.15 1" specular="0.2"/>
+    <material name="sponge" rgba="0.95 0.65 0.08 1" specular="0.05"/>
+  </asset>
+
+  <default>
+    <joint damping="1.5" armature="0.04"/>
+    <geom condim="4" friction="0.8 0.02 0.002" solref="0.006 1" solimp="0.9 0.95 0.001"/>
+    <default class="arm">
+      <geom type="capsule" size="0.052" material="robot_light"/>
+    </default>
+  </default>
+
+  <worldbody>
+    <geom name="floor" type="plane" size="3 3 0.1" material="floor_mat"/>
+    <light name="key" pos="-1.2 -1.5 2.8" dir="0.35 0.4 -1" diffuse="0.95 0.90 0.82" castshadow="true"/>
+    <light name="fill" pos="1.8 0.8 2.0" dir="-0.6 -0.2 -1" diffuse="0.45 0.55 0.75" castshadow="true"/>
+
+    <body name="table" pos="0 0 0.43">
+      <geom name="table_top" type="box" size="0.82 0.62 0.045" material="table_mat"
+            friction="0.85 0.015 0.001" condim="4"/>
+      <geom type="box" pos="-0.70 -0.50 -0.23" size="0.055 0.055 0.23" material="robot_dark"/>
+      <geom type="box" pos="-0.70 0.50 -0.23" size="0.055 0.055 0.23" material="robot_dark"/>
+      <geom type="box" pos="0.70 -0.50 -0.23" size="0.055 0.055 0.23" material="robot_dark"/>
+      <geom type="box" pos="0.70 0.50 -0.23" size="0.055 0.055 0.23" material="robot_dark"/>
+    </body>
+
+    <!-- A compact six-axis manipulator. It is intentionally asset-free so the demo is reproducible. -->
+    <body name="robot_base" pos="-0.57 0 0.505">
+      <!-- Fixed mounting base is visual-only; moving links remain collidable. -->
+      <geom type="cylinder" size="0.12 0.07" material="robot_dark" contype="0" conaffinity="0"/>
+      <body name="shoulder" pos="0 0 0.07">
+        <joint name="joint1" type="hinge" axis="0 0 1" range="-2.9 2.9"/>
+        <geom type="sphere" size="0.085" material="robot_light"/>
+        <geom class="arm" fromto="0 0 0 0 0 0.27"/>
+        <body name="upper_arm" pos="0 0 0.27">
+          <joint name="joint2" type="hinge" axis="0 1 0" range="-2.4 2.4"/>
+          <geom type="sphere" size="0.078" material="robot_dark"/>
+          <geom class="arm" fromto="0 0 0 0.30 0 0.13"/>
+          <body name="elbow" pos="0.30 0 0.13">
+            <joint name="joint3" type="hinge" axis="0 1 0" range="-2.7 2.7"/>
+            <geom type="sphere" size="0.072" material="robot_light"/>
+            <geom class="arm" fromto="0 0 0 0.27 0 -0.10"/>
+            <body name="forearm" pos="0.27 0 -0.10">
+              <joint name="joint4" type="hinge" axis="1 0 0" range="-3.0 3.0"/>
+              <geom type="sphere" size="0.066" material="robot_dark"/>
+              <geom class="arm" size="0.045" fromto="0 0 0 0.18 0 -0.08"/>
+              <body name="wrist" pos="0.18 0 -0.08">
+                <joint name="joint5" type="hinge" axis="0 1 0" range="-2.6 2.6"/>
+                <geom type="sphere" size="0.058" material="robot_light"/>
+                <body name="tool" pos="0.08 0 -0.04">
+                  <joint name="joint6" type="hinge" axis="1 0 0" range="-3.0 3.0"/>
+                  <geom type="cylinder" size="0.052 0.055" quat="0.7071 0 0.7071 0" material="robot_dark"/>
+                  <!-- Wide actuated parallel gripper: 150 mm opening, closes to a 20 mm gap. -->
+                  <geom type="box" pos="0.09 0 0" size="0.075 0.11 0.04" material="gripper_mat"/>
+                  <site name="wrist_ft_site" pos="0.03 0 0" size="0.012" rgba="0 0 0 0"/>
+                  <site name="tcp_site" pos="0.18 0 -0.025" size="0.012" rgba="1 0.2 1 0.7"/>
+                  <body name="left_finger">
+                    <joint name="left_finger_joint" type="slide" axis="0 1 0" range="0 0.065" damping="2"/>
+                    <geom type="box" pos="0.18 -0.095 -0.025" size="0.10 0.020 0.022" material="gripper_mat"/>
+                    <geom name="left_finger_pad" type="box" pos="0.18 -0.072 -0.025"
+                          size="0.09 0.004 0.019" material="finger_pad_mat"
+                          friction="1.6 0.08 0.01" condim="6" solref="0.003 1" solimp="0.95 0.99 0.0005"/>
+                    <site name="left_touch_site" type="box" pos="0.18 -0.070 -0.025"
+                          size="0.09 0.008 0.020" rgba="0 0 0 0"/>
+                  </body>
+                  <body name="right_finger">
+                    <joint name="right_finger_joint" type="slide" axis="0 1 0" range="-0.065 0" damping="2"/>
+                    <geom type="box" pos="0.18 0.095 -0.025" size="0.10 0.020 0.022" material="gripper_mat"/>
+                    <geom name="right_finger_pad" type="box" pos="0.18 0.072 -0.025"
+                          size="0.09 0.004 0.019" material="finger_pad_mat"
+                          friction="1.6 0.08 0.01" condim="6" solref="0.003 1" solimp="0.95 0.99 0.0005"/>
+                    <site name="right_touch_site" type="box" pos="0.18 0.070 -0.025"
+                          size="0.09 0.008 0.020" rgba="0 0 0 0"/>
+                  </body>
+                  <camera name="wrist_camera" pos="0.10 0 0.035" xyaxes="0 -1 0 0 0 1" fovy="58"/>
+                </body>
+              </body>
+            </body>
+          </body>
+        </body>
+      </body>
+    </body>
+
+    <body name="red_block" pos="0.20 -0.25 0.525">
+      <freejoint name="red_block_free"/><geom name="red_block_geom" type="box" size="0.050 0.040 0.050" material="red" mass="0.22" friction="0.9 0.025 0.003" condim="6"/>
+    </body>
+    <body name="blue_block" pos="0.43 0.02 0.520">
+      <freejoint name="blue_block_free"/><geom name="blue_block_geom" type="box" size="0.045 0.045 0.045" material="blue" mass="0.20" friction="0.9 0.025 0.003" condim="6"/>
+    </body>
+    <body name="yellow_block" pos="0.12 0.28 0.515">
+      <freejoint name="yellow_block_free"/><geom name="yellow_block_geom" type="box" size="0.040 0.035 0.040" material="yellow" mass="0.16" friction="0.9 0.025 0.003" condim="6"/>
+    </body>
+    <body name="green_block" pos="0.55 0.30 0.530">
+      <freejoint name="green_block_free"/><geom name="green_block_geom" type="box" size="0.055 0.040 0.055" material="green" mass="0.24" friction="0.9 0.025 0.003" condim="6"/>
+    </body>
+
+    <!-- Scenario fixtures are parked below the floor and moved into the workcell by
+         mujoco_task_scenarios.py. They are fixed geometry for perception/model tests. -->
+    <body name="red_zone" pos="0 0 -2">
+      <geom name="red_zone_geom" type="box" size="0.13 0.13 0.004" material="red_zone" contype="0" conaffinity="0"/>
+    </body>
+    <body name="blue_zone" pos="0 0 -2">
+      <geom name="blue_zone_geom" type="box" size="0.13 0.13 0.004" material="blue_zone" contype="0" conaffinity="0"/>
+    </body>
+
+    <body name="blue_tray" pos="0 0 -2">
+      <geom name="blue_tray_base" type="box" size="0.15 0.13 0.012" material="blue_zone"/>
+      <geom name="blue_tray_wall_l" type="box" pos="0 0.14 0.055" size="0.16 0.012 0.055" material="blue"/>
+      <geom name="blue_tray_wall_r" type="box" pos="0 -0.14 0.055" size="0.16 0.012 0.055" material="blue"/>
+      <geom name="blue_tray_wall_f" type="box" pos="0.15 0 0.055" size="0.012 0.13 0.055" material="blue"/>
+      <geom name="blue_tray_wall_b" type="box" pos="-0.15 0 0.055" size="0.012 0.13 0.055" material="blue"/>
+    </body>
+
+    <body name="button_panel" pos="0 0 -2">
+      <geom name="button_panel_geom" type="box" size="0.20 0.14 0.025" material="fixture"/>
+    </body>
+    <body name="green_button" pos="5 0 0.55">
+      <joint name="green_button_joint" type="slide" axis="0 0 1" range="-0.025 0"
+             stiffness="80" damping="3" springref="0"/>
+      <geom name="green_button_geom" type="cylinder" size="0.045 0.025" material="green"/>
+    </body>
+
+    <body name="cabinet" pos="0 0 -2">
+      <geom name="cabinet_geom" type="box" pos="0.20 0 0" size="0.025 0.20 0.14" material="fixture"/>
+      <geom name="cabinet_top_geom" type="box" pos="0 0 0.14" size="0.20 0.20 0.02" material="fixture"/>
+      <geom name="cabinet_bottom_geom" type="box" pos="0 0 -0.14" size="0.20 0.20 0.02" material="fixture"/>
+      <geom name="cabinet_left_geom" type="box" pos="0 0.19 0" size="0.20 0.02 0.12" material="fixture"/>
+      <geom name="cabinet_right_geom" type="box" pos="0 -0.19 0" size="0.20 0.02 0.12" material="fixture"/>
+    </body>
+    <body name="drawer" pos="5 0 0.62">
+      <joint name="drawer_slide_joint" type="slide" axis="-1 0 0" range="0 0.26"
+             damping="8" frictionloss="2"/>
+      <geom name="drawer_front_geom" type="box" size="0.035 0.17 0.10" material="fixture_dark"/>
+      <geom name="drawer_handle_geom" type="capsule" pos="0.055 0 0" quat="0.7071 0.7071 0 0"
+            size="0.018 0.075" material="robot_dark"/>
+    </body>
+
+    <body name="yellow_peg" pos="5.5 0 0.57">
+      <freejoint name="yellow_peg_free"/>
+      <geom name="yellow_peg_geom" type="cylinder" size="0.032 0.095" material="yellow"/>
+    </body>
+    <body name="square_hole_fixture" pos="0 0 -2">
+      <geom name="hole_base_geom" type="box" size="0.14 0.14 0.018" material="fixture"/>
+      <geom name="hole_left_geom" type="box" pos="0 0.075 0.045" size="0.08 0.025 0.045" material="fixture_dark"/>
+      <geom name="hole_right_geom" type="box" pos="0 -0.075 0.045" size="0.08 0.025 0.045" material="fixture_dark"/>
+      <geom name="hole_front_geom" type="box" pos="0.065 0 0.045" size="0.025 0.05 0.045" material="fixture_dark"/>
+      <geom name="hole_back_geom" type="box" pos="-0.065 0 0.045" size="0.025 0.05 0.045" material="fixture_dark"/>
+    </body>
+
+    <body name="wipe_panel" pos="0 0 -2">
+      <geom name="wipe_panel_geom" type="box" size="0.25 0.18 0.012" material="fixture"/>
+      <geom name="wipe_target_geom" type="box" pos="0 0 0.014" size="0.18 0.11 0.003" material="blue_zone" contype="0" conaffinity="0"/>
+    </body>
+    <body name="sponge" pos="6 0 0.505">
+      <freejoint name="sponge_free"/>
+      <geom name="sponge_geom" type="box" size="0.065 0.045 0.025" material="sponge" friction="1.2 0.04 0.004"/>
+    </body>
+
+    <body name="obstacle_wall" pos="0 0 -2">
+      <geom name="obstacle_wall_geom" type="box" size="0.035 0.14 0.12" material="fixture_dark"/>
+    </body>
+  </worldbody>
+
+  <actuator>
+    <position name="a1" joint="joint1" kp="80" kv="12" forcelimited="true" forcerange="-120 120"/>
+    <position name="a2" joint="joint2" kp="80" kv="12" forcelimited="true" forcerange="-120 120"/>
+    <position name="a3" joint="joint3" kp="70" kv="10" forcelimited="true" forcerange="-100 100"/>
+    <position name="a4" joint="joint4" kp="45" kv="7" forcelimited="true" forcerange="-70 70"/>
+    <position name="a5" joint="joint5" kp="40" kv="6" forcelimited="true" forcerange="-55 55"/>
+    <position name="a6" joint="joint6" kp="30" kv="5" forcelimited="true" forcerange="-45 45"/>
+    <position name="left_gripper" joint="left_finger_joint" kp="120" kv="8"
+              ctrlrange="0 0.065" forcelimited="true" forcerange="-35 35"/>
+    <position name="right_gripper" joint="right_finger_joint" kp="120" kv="8"
+              ctrlrange="-0.065 0" forcelimited="true" forcerange="-35 35"/>
+  </actuator>
+
+  <sensor>
+    <touch name="left_finger_contact" site="left_touch_site"/>
+    <touch name="right_finger_contact" site="right_touch_site"/>
+    <force name="wrist_force" site="wrist_ft_site"/>
+    <torque name="wrist_torque" site="wrist_ft_site"/>
+  </sensor>
+
+  <contact>
+    <!-- The button moves through a recessed opening in the panel. -->
+    <exclude body1="button_panel" body2="green_button"/>
+  </contact>
+
+  <keyframe>
+    <key name="observe" qpos="0 -0.48 0.70 0 -0.42 0  0 0  0.20 -0.25 0.525 1 0 0 0  0.43 0.02 0.520 1 0 0 0  0.12 0.28 0.515 1 0 0 0  0.55 0.30 0.530 1 0 0 0  0 0  5.5 0 0.57 1 0 0 0  6 0 0.505 1 0 0 0"/>
+  </keyframe>
+</mujoco>

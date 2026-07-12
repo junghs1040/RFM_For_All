@@ -68,6 +68,16 @@ class Predicate(IntEnum):
     WRONG_CONTACT = 13
     TIMEOUT = 14
     OBJECT_DROPPED = 15
+    TARGET_ZONE_REACHED = 16
+    OBJECT_OUT_OF_WORKSPACE = 17
+    OBJECT_RELEASED = 18
+    STACK_STABLE = 19
+    OBJECT_TOPPLED = 20
+    BUTTON_TRAVEL_REACHED = 21
+    BUTTON_ACTIVATED = 22
+    INSERTED_DEPTH_REACHED = 23
+    INSERTION_JAM = 24
+    SURFACE_COVERAGE_REACHED = 25
 
 
 DEFAULT_PART_VOCABULARY: list[str] = [
@@ -79,6 +89,10 @@ DEFAULT_PART_VOCABULARY: list[str] = [
     "edge",
     "stem",
     "body",
+    "button_face",
+    "drawer_front",
+    "hole",
+    "surface",
     "unknown",
 ]
 
@@ -106,6 +120,9 @@ class DesiredEffectPredicate(IntEnum):
     INSERTED_INTO = 7
     SEPARATED_FROM = 8
     CONTACTING = 9
+    ACTIVATED = 10
+    ROTATED_TO = 11
+    COVERED = 12
 
 
 # 필드 사이의 논리적 일관성 규칙. esa/validator.py에서 사용한다.

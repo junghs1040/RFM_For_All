@@ -10,19 +10,20 @@ Frozen `Qwen2.5-VL-3B` 백본을 공유하고, 작은 ESA Query Decoder가 대�
 
 | 폴더 | 내용 |
 |---|---|
-| [`Project/`](Project/) | ESA 구현 코드 — Qwen 백본 wrapper, ESA Query Decoder, 데이터 로더, Isaac Lab 데이터 생성, 테스트. 자세한 설명은 **[Project/README.md](Project/README.md)** 참고 |
+| [`Project/`](Project/) | ESA 구현 코드 — Qwen 백본 wrapper, ESA Query Decoder, RGB-D perception, MuJoCo 데이터 생성, 테스트. 자세한 설명은 **[Project/README.md](Project/README.md)** 참고 |
 | [`Document/`](Document/RFM_For_All/) | RFM/ESA 설계 노트 (Obsidian 마크다운) — 문제의식, 아키텍처, 데이터셋·시뮬레이터 전략, Motion Executor 설계 |
 
 ## 빠른 시작
 
 ```powershell
 cd Project
-conda activate env_isaaclab
-python -m pytest tests -q          # 단위/회귀 테스트 (Qwen 다운로드 불필요)
-python scripts/smoke_test_pipeline.py
+python -m venv .venv
+.\.venv\Scripts\pip.exe install -r requirements.txt
+.\.venv\Scripts\python.exe -m pytest tests -q
+.\.venv\Scripts\python.exe scripts/smoke_test_pipeline.py
 ```
 
-전체 파이프라인(데이터 생성 → feature 캐싱 → ESA Decoder 학습)과 Isaac Lab 연동 방법은
+전체 파이프라인(MuJoCo RGB-D 데이터 생성 → feature 캐싱 → ESA Decoder 학습)은
 [Project/README.md](Project/README.md)에 정리되어 있습니다.
 
 ## 설계 노트 (읽는 순서)

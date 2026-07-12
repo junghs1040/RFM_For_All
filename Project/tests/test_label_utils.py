@@ -91,7 +91,23 @@ def test_write_episode_roundtrip_with_dataset():
             "recovery": {"default": "increase_force"},
         }
 
-        write_episode(tmp, 0, rgb, objects, robot_state, esa_label)
+        depth = np.ones((32, 32), dtype=np.float32)
+        camera = {
+            "intrinsics": {"fx": 100.0, "fy": 100.0, "cx": 16.0, "cy": 16.0},
+            "camera_to_output": np.eye(4).tolist(),
+            "output_frame": "robot_base",
+        }
+        objects[0].update(
+            {
+                "coordinate_frame": "robot_base",
+                "position_uncertainty": 0.004,
+                "depth_valid_ratio": 0.95,
+                "geometry_confidence": 0.9,
+                "point_cloud": np.array([[0.4, -0.1, 0.7]], dtype=np.float32),
+            }
+        )
+
+        write_episode(tmp, 0, rgb, objects, robot_state, esa_label, depth=depth, camera=camera)
 
         dataset = EsaEpisodeDataset(tmp, ROBOT_STATE_FIELDS)
         assert len(dataset) == 1
@@ -100,5 +116,10 @@ def test_write_episode_roundtrip_with_dataset():
         assert len(sample.objects) == 1
         assert sample.objects[0].object_id == "apple_1"
         assert sample.objects[0].mask.shape == (32, 32)
+        assert sample.objects[0].coordinate_frame == "robot_base"
+        assert sample.objects[0].geometry_confidence == 0.9
+        assert sample.objects[0].point_cloud.shape == (1, 3)
+        assert sample.depth.shape == (32, 32)
+        assert sample.camera["output_frame"] == "robot_base"
         assert sample.esa_label["target_object_id"] == "apple_1"
         assert sample.robot_state.shape == (len(ROBOT_STATE_FIELDS),)

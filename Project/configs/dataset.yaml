@@ -20,3 +20,18 @@ category_vocabulary:
   2: basket
   3: cup
   4: block
+  5: red_block
+  6: blue_block
+  7: yellow_block
+  8: green_block
+  9: red_zone
+  10: blue_tray
+  11: button_panel
+  12: green_button
+  13: cabinet
+  14: drawer
+  15: yellow_peg
+  16: square_hole
+  17: obstacle
+  18: sponge
+  19: wipe_panel

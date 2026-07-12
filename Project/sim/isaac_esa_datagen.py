@@ -1,4 +1,6 @@
-"""Isaac Lab(Isaac Sim 5.0) 기반 ESA perception/grounding 데이터 생성.
+"""LEGACY OPTIONAL: Isaac Lab 기반 ESA perception/grounding 데이터 생성.
+
+신규 데이터 생성의 기본 경로는 sim/mujoco_esa_datagen.py이다.
 
 Document 03.2.md 경로 D(Simulation) + Stage A(Perception/Grounding) 구현이다.
 문서 24절 Stage A: "instruction + image -> target pointer / functional part"는
@@ -6,7 +8,7 @@ robot trajectory 없이도 학습 가능하다. 그래서 이 스크립트의 MV
 매 에피소드마다 물체 위치를 무작위화(env.reset)한 정적 씬에서:
 
   - RGB-D + instance segmentation 카메라 관측
-  - 대상 물체(scene["object"])의 mask / center_3d / size   ← 시뮬레이터 ground truth, gold 품질
+  - 대상 물체의 mask와 depth 기반 center_3d / visible size
   - 자동 ESA label (target pointer, action_type, approach 휴리스틱, success predicate)
 
 를 만들어 data/esa_dataset.py가 읽는 디스크 포맷으로 저장한다.
@@ -89,6 +91,7 @@ def main() -> None:
 
         frame = _read_camera_frame(env)
         intrinsics = camera_intrinsics_from_sensor(env.unwrapped.scene["esa_camera"])
+        camera_metadata = _camera_metadata(env, intrinsics)
 
         objects = _extract_objects(env, frame, args.object_class)
         if not objects:
@@ -106,6 +109,8 @@ def main() -> None:
             objects=objects,
             robot_state=robot_state,
             esa_label=esa_label,
+            depth=frame["depth"],
+            camera=camera_metadata,
         )
         print(f"[datagen] saved episode {generated} (target={objects[0]['object_id']})")
         generated += 1
@@ -137,17 +142,47 @@ def _read_camera_frame(env) -> dict:
     return {"rgb": rgb, "depth": depth, "seg": seg, "id_to_labels": id_to_labels}
 
 
+def _camera_metadata(env, intrinsics: dict) -> dict:
+    """Return calibrated camera metadata with a camera-optical -> robot-base transform."""
+
+    import numpy as np
+
+    from perception.rgbd_geometry import make_transform
+
+    scene = env.unwrapped.scene
+    camera = scene["esa_camera"]
+    robot = scene["robot"]
+
+    # quat_w_ros is Isaac Lab's optical convention (+x right, +y down, +z forward),
+    # matching depth back-projection in perception.rgbd_geometry.
+    t_world_camera = make_transform(
+        camera.data.pos_w[0].cpu().numpy(), camera.data.quat_w_ros[0].cpu().numpy()
+    )
+    t_world_base = make_transform(
+        robot.data.root_pos_w[0].cpu().numpy(), robot.data.root_quat_w[0].cpu().numpy()
+    )
+    t_base_camera = np.linalg.inv(t_world_base) @ t_world_camera
+    return {
+        "intrinsics": {key: float(value) for key, value in intrinsics.items()},
+        "depth_unit_m": 1.0,
+        "depth_aligned_to_rgb": True,
+        "optical_frame": "camera_optical",
+        "output_frame": "robot_base",
+        "camera_to_output": t_base_camera.tolist(),
+    }
+
+
 def _extract_objects(env, frame: dict, object_class: str) -> list[dict]:
-    """instance segmentation + depth + sim ground-truth pose로 object record를 만든다.
+    """Build object geometry only from instance segmentation and aligned depth.
 
     target 물체는 idToLabels에서 라벨이 "/Object"로 끝나는(=scene.object) instance id로 식별한다.
-    center_3d는 시뮬레이터 ground truth(root_pos_w)를 robot base 기준으로 변환해 사용한다
-    (depth 재투영보다 정확). size는 depth mask의 3D extent로 근사한다.
+    Simulator ground-truth object pose is deliberately not used, so this path mirrors
+    a real calibrated RGB-D camera. Geometry is expressed in ``robot_base``.
     """
 
     import numpy as np
 
-    from sim.esa_label_utils import depth_to_point_cloud
+    from perception.rgbd_geometry import estimate_object_geometry
 
     seg = frame["seg"]
     depth = frame["depth"]
@@ -167,17 +202,17 @@ def _extract_objects(env, frame: dict, object_class: str) -> list[dict]:
     if mask.sum() == 0:
         return []
 
-    # size 근사: mask 영역 point cloud의 axis-aligned extent
-    pts = depth_to_point_cloud(depth, mask, intrinsics)
-    if pts.shape[0] < 5:
+    camera_metadata = _camera_metadata(env, intrinsics)
+    try:
+        geometry = estimate_object_geometry(
+            depth,
+            mask,
+            intrinsics,
+            camera_to_output=np.asarray(camera_metadata["camera_to_output"], dtype=np.float64),
+            output_frame=camera_metadata["output_frame"],
+        )
+    except ValueError:
         return []
-    size_xyz = (pts.max(axis=0) - pts.min(axis=0)).tolist()
-
-    # center_3d: 시뮬레이터 ground truth (robot base 기준)
-    scene = env.unwrapped.scene
-    obj_pos_w = scene["object"].data.root_pos_w[0].cpu().numpy()
-    robot_base_w = scene["robot"].data.root_pos_w[0].cpu().numpy()
-    center_3d = (obj_pos_w - robot_base_w).tolist()
 
     # configs/dataset.yaml category_vocabulary: 1=apple, 2=basket, 3=cup, 4=block.
     # cube는 block(단단함)이므로 4 -> force_strategy_from_material이 rigid_moderate_force를 준다.
@@ -189,8 +224,14 @@ def _extract_objects(env, frame: dict, object_class: str) -> list[dict]:
             "object_id": f"{object_class}_1",
             "category_id": category_id,
             "mask": mask,
-            "center_3d": center_3d,
-            "size_xyz": size_xyz,
+            "center_3d": geometry.center_3d,
+            "size_xyz": geometry.size_xyz,
+            "coordinate_frame": geometry.coordinate_frame,
+            "position_uncertainty": geometry.position_uncertainty,
+            "depth_valid_ratio": geometry.depth_valid_ratio,
+            "visibility": 1.0,
+            "geometry_confidence": geometry.geometry_confidence,
+            "point_cloud": geometry.point_cloud,
         }
     ]
 
