@@ -1,0 +1,7 @@
+# Install a CUDA-compatible PyTorch wheel first for the remote GPU runtime.
+transformers>=4.49
+accelerate>=0.34
+qwen-vl-utils
+bitsandbytes>=0.43
+pydantic>=2.0
+Pillow>=10

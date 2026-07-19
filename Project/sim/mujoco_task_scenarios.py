@@ -75,6 +75,28 @@ DISTRACTORS = {
 
 
 SCENARIOS: dict[str, Scenario] = {
+    "free_blocks": Scenario(
+        "free_blocks",
+        "앞의 파란 블록을 집어 올려라",
+        "grasp_and_lift",
+        "blue_block",
+        "held_by",
+        "none",
+        "bilateral",
+        "minimum_stable_force",
+        "body",
+        ("object_follows_gripper", "lift_height_above_threshold"),
+        ("object_dropped", "wrong_contact", "collision"),
+        "retry_same_pose",
+        {
+            "red": (0.20, -0.25, 0.525),
+            "blue": (0.43, 0.02, 0.520),
+            "yellow": (0.12, 0.28, 0.515),
+            "green": (0.30, 0.30, 0.530),
+        },
+        approach_direction=(-1.0, 0.0, 0.0),
+        precontact_distance_m=0.10,
+    ),
     "push_to_zone": Scenario(
         "push_to_zone",
         "빨간 블록을 빨간 목표 영역까지 밀어라",

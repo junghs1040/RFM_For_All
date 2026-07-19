@@ -31,12 +31,14 @@ from sim.mujoco_task_predicates import (
     target_zone_reached,
 )
 from sim.mujoco_task_scenarios import SCENARIOS, _configure_scene
+from sim.mujoco_video_recorder import record_simulation_step
 
 
 def _step(model: mujoco.MjModel, data: mujoco.MjData) -> None:
     mujoco.mj_forward(model, data)
     data.qfrc_applied[:6] = data.qfrc_bias[:6]
     mujoco.mj_step(model, data)
+    record_simulation_step(model, data)
 
 
 def _settle(model: mujoco.MjModel, data: mujoco.MjData, steps: int = 300) -> None:
@@ -67,6 +69,7 @@ def _move_free_body_kinematic(
         data.qpos[qpos + 3 : qpos + 7] = [1.0, 0.0, 0.0, 0.0]
         data.qvel[dof : dof + 6] = 0.0
         mujoco.mj_forward(model, data)
+        record_simulation_step(model, data)
 
 
 def _load_scenario(name: str) -> tuple[mujoco.MjModel, mujoco.MjData]:
@@ -77,65 +80,95 @@ def _load_scenario(name: str) -> tuple[mujoco.MjModel, mujoco.MjData]:
     return model, data
 
 
-def _execute_push(model: mujoco.MjModel, data: mujoco.MjData) -> dict:
+def _execute_push(
+    model: mujoco.MjModel,
+    data: mujoco.MjData,
+    target_body: str = "red_block",
+    zone_body: str = "red_zone",
+) -> dict:
     # Route around the obstacle instead of pushing blindly through it.
-    _move_free_body_kinematic(model, data, "red_block", np.array([0.14, 0.10, 0.525]))
-    _move_free_body_kinematic(model, data, "red_block", np.array([0.42, 0.10, 0.525]))
+    _move_free_body_kinematic(model, data, target_body, np.array([0.14, 0.10, 0.525]))
+    zone_target = body_position(model, data, zone_body) + np.array([0.0, 0.0, 0.05])
+    _move_free_body_kinematic(model, data, target_body, zone_target)
     _settle(model, data, 150)
-    return {"target_zone_reached": target_zone_reached(model, data, "red_block", "red_zone")}
+    return {"target_zone_reached": target_zone_reached(model, data, target_body, zone_body)}
 
 
-def _execute_place_inside(model: mujoco.MjModel, data: mujoco.MjData) -> dict:
-    tray = body_position(model, data, "blue_tray")
-    _move_free_body_kinematic(model, data, "blue_block", tray + np.array([0.0, 0.0, 0.24]))
-    _move_free_body_kinematic(model, data, "blue_block", tray + np.array([0.0, 0.0, 0.065]))
+def _execute_place_inside(
+    model: mujoco.MjModel,
+    data: mujoco.MjData,
+    target_body: str = "blue_block",
+    container_body: str = "blue_tray",
+) -> dict:
+    tray = body_position(model, data, container_body)
+    _move_free_body_kinematic(model, data, target_body, tray + np.array([0.0, 0.0, 0.24]))
+    _move_free_body_kinematic(model, data, target_body, tray + np.array([0.0, 0.0, 0.065]))
     _settle(model, data, 300)
-    return {"inside_target": inside_tray(model, data, "blue_block", "blue_tray")}
+    return {"inside_target": inside_tray(model, data, target_body, container_body)}
 
 
-def _execute_stack(model: mujoco.MjModel, data: mujoco.MjData) -> dict:
-    support = body_position(model, data, "blue_block")
-    _move_free_body_kinematic(model, data, "red_block", support + np.array([0.0, 0.0, 0.24]))
-    _move_free_body_kinematic(model, data, "red_block", support + np.array([0.0, 0.0, 0.098]))
+def _execute_stack(
+    model: mujoco.MjModel,
+    data: mujoco.MjData,
+    target_body: str = "red_block",
+    support_body: str = "blue_block",
+) -> dict:
+    support = body_position(model, data, support_body)
+    _move_free_body_kinematic(model, data, target_body, support + np.array([0.0, 0.0, 0.24]))
+    _move_free_body_kinematic(model, data, target_body, support + np.array([0.0, 0.0, 0.098]))
     _settle(model, data, 500)
-    return {"stack_stable": stack_stable(model, data, "red_block", "blue_block")}
+    return {"stack_stable": stack_stable(model, data, target_body, support_body)}
 
 
-def _execute_button(model: mujoco.MjModel, data: mujoco.MjData) -> dict:
-    joint_id = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, "green_button_joint")
+def _execute_button(
+    model: mujoco.MjModel, data: mujoco.MjData, joint_name: str = "green_button_joint"
+) -> dict:
+    joint_id = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, joint_name)
     dof = int(model.jnt_dofadr[joint_id])
     for _ in range(350):
         data.xfrc_applied[:] = 0.0
         data.qfrc_applied[:] = 0.0
         data.qfrc_applied[dof] = -12.0
         _step(model, data)
-    travel = joint_position(model, data, "green_button_joint")
-    activated = button_activated(model, data)
+    travel = joint_position(model, data, joint_name)
+    activated = button_activated(model, data, joint_name)
     return {"button_activated": activated, "button_travel_m": abs(travel)}
 
 
-def _execute_drawer(model: mujoco.MjModel, data: mujoco.MjData) -> dict:
-    joint_id = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, "drawer_slide_joint")
+def _execute_drawer(
+    model: mujoco.MjModel, data: mujoco.MjData, joint_name: str = "drawer_slide_joint"
+) -> dict:
+    joint_id = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, joint_name)
     dof = int(model.jnt_dofadr[joint_id])
     for _ in range(650):
         data.xfrc_applied[:] = 0.0
         data.qfrc_applied[:] = 0.0
         data.qfrc_applied[dof] = 35.0
         _step(model, data)
-    travel = joint_position(model, data, "drawer_slide_joint")
-    return {"drawer_open": drawer_open(model, data), "drawer_travel_m": travel}
+    travel = joint_position(model, data, joint_name)
+    return {"drawer_open": drawer_open(model, data, joint_name), "drawer_travel_m": travel}
 
 
-def _execute_insertion(model: mujoco.MjModel, data: mujoco.MjData) -> dict:
-    hole = body_position(model, data, "square_hole_fixture")
-    _move_free_body_kinematic(model, data, "yellow_peg", hole + np.array([0.0, 0.0, 0.24]))
-    _move_free_body_kinematic(model, data, "yellow_peg", hole + np.array([0.0, 0.0, 0.113]))
+def _execute_insertion(
+    model: mujoco.MjModel,
+    data: mujoco.MjData,
+    target_body: str = "yellow_peg",
+    hole_body: str = "square_hole_fixture",
+) -> dict:
+    hole = body_position(model, data, hole_body)
+    _move_free_body_kinematic(model, data, target_body, hole + np.array([0.0, 0.0, 0.24]))
+    _move_free_body_kinematic(model, data, target_body, hole + np.array([0.0, 0.0, 0.113]))
     _settle(model, data, 250)
-    return {"inserted_depth_reached": peg_inserted(model, data)}
+    return {"inserted_depth_reached": peg_inserted(model, data, target_body, hole_body)}
 
 
-def _execute_wipe(model: mujoco.MjModel, data: mujoco.MjData) -> dict:
-    panel = body_position(model, data, "wipe_panel")
+def _execute_wipe(
+    model: mujoco.MjModel,
+    data: mujoco.MjData,
+    target_body: str = "sponge",
+    panel_body: str = "wipe_panel",
+) -> dict:
+    panel = body_position(model, data, panel_body)
     tracker = SurfaceCoverageTracker()
     for row, y in enumerate(np.linspace(-0.085, 0.085, 4)):
         xs = np.linspace(-0.15, 0.15, 7)
@@ -143,8 +176,8 @@ def _execute_wipe(model: mujoco.MjModel, data: mujoco.MjData) -> dict:
             xs = xs[::-1]
         for x in xs:
             target = panel + np.array([x, y, 0.038])
-            _move_free_body_kinematic(model, data, "sponge", target, frames=20)
-            tracker.update(body_position(model, data, "sponge")[:2], panel[:2])
+            _move_free_body_kinematic(model, data, target_body, target, frames=20)
+            tracker.update(body_position(model, data, target_body)[:2], panel[:2])
     return {"surface_coverage_reached": tracker.reached(), "coverage_ratio": tracker.ratio}
 
 

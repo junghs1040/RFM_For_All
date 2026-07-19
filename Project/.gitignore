@@ -4,8 +4,12 @@ __pycache__/
 
 # 학습 산출물 / 대용량 데이터
 dataset/
+dataset_scenarios/
+dataset_scenarios_preview/
 feature_cache/
 checkpoints/
+outputs/
+dist/
 *.pt
 *.ckpt
 
@@ -16,4 +20,5 @@ _datagen.log
 
 # 로컬 환경
 .venv/
+.venv-mujoco/
 .env
