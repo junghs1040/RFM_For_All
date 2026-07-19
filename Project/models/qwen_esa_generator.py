@@ -10,9 +10,10 @@ JSON으로 뽑아낸다. 기하(approach 방향·거리)와 target 좌표처럼 
   1) 허용값 목록을 esa/ontology.py에서 직접 뽑아 프롬프트에 넣는다 → ontology와 항상 동기화.
   2) 생성된 JSON을 esa/schema.py + esa/validator.py로 검증한다 → ontology 밖 값/논리 모순 차단.
 
-두 가지 용도가 동시에 성립한다:
+세 가지 용도가 동시에 성립한다:
   - 데이터 엔진 수정: 하드코딩 라벨 대신 VLM이 상황별로 추론한 라벨 생성 (scripts/generate_esa_labels.py).
   - 추론기 baseline: "VLM 생성 ESA vs 학습 decoder" 비교 실험의 VLM 쪽.
+  - 온라인 simulator baseline: scene object 후보 안에서 target을 고르고 완전한 ESA를 생성.
 """
 
 from __future__ import annotations
@@ -26,6 +27,7 @@ from typing import Optional
 import torch
 from PIL import Image
 
+from esa.generated_compiler import compile_generated_executable
 from esa.ontology import (
     ActionType,
     ContactMode,
@@ -68,6 +70,13 @@ _SUCCESS_PREDICATES: tuple[Predicate, ...] = (
     Predicate.NO_SLIP_FOR_DURATION,
     Predicate.STABLE_FORCE,
     Predicate.DRAWER_OPEN_DISTANCE_REACHED,
+    Predicate.TARGET_ZONE_REACHED,
+    Predicate.OBJECT_RELEASED,
+    Predicate.STACK_STABLE,
+    Predicate.BUTTON_TRAVEL_REACHED,
+    Predicate.BUTTON_ACTIVATED,
+    Predicate.INSERTED_DEPTH_REACHED,
+    Predicate.SURFACE_COVERAGE_REACHED,
 )
 _FAILURE_PREDICATES: tuple[Predicate, ...] = (
     Predicate.TARGET_LOST,
@@ -78,6 +87,9 @@ _FAILURE_PREDICATES: tuple[Predicate, ...] = (
     Predicate.WRONG_CONTACT,
     Predicate.TIMEOUT,
     Predicate.OBJECT_DROPPED,
+    Predicate.OBJECT_OUT_OF_WORKSPACE,
+    Predicate.OBJECT_TOPPLED,
+    Predicate.INSERTION_JAM,
 )
 
 
@@ -93,6 +105,16 @@ class GeneratedESA:
     valid: bool                    # schema + validator 통과 여부
     errors: list[str] = field(default_factory=list)
     raw_text: str = ""             # 모델이 실제로 뱉은 원문 (디버깅용)
+
+
+@dataclass
+class GeneratedExecutableESA:
+    """Online generation result containing a fully typed executor input."""
+
+    esa: ExecutableSemanticAction | None
+    valid: bool
+    errors: list[str] = field(default_factory=list)
+    raw_text: str = ""
 
 
 class QwenESAGenerator:
@@ -122,14 +144,22 @@ class QwenESAGenerator:
         from transformers import AutoProcessor, Qwen2_5_VLForConditionalGeneration
 
         quantization_config = None
-        torch_dtype = torch.bfloat16
+        # Colab commonly assigns a T4 (compute capability 7.5), which does not
+        # provide native bfloat16. Ampere-or-newer GPUs can use bfloat16.
+        supports_bf16 = bool(
+            device != "cpu"
+            and torch.cuda.is_available()
+            and torch.cuda.is_bf16_supported()
+        )
+        compute_dtype = torch.bfloat16 if supports_bf16 else torch.float16
+        torch_dtype = compute_dtype
         if load_in_4bit:
             from transformers import BitsAndBytesConfig
 
             quantization_config = BitsAndBytesConfig(
                 load_in_4bit=True,
                 bnb_4bit_quant_type="nf4",
-                bnb_4bit_compute_dtype=torch.bfloat16,
+                bnb_4bit_compute_dtype=compute_dtype,
                 bnb_4bit_use_double_quant=True,
             )
             torch_dtype = None
@@ -182,15 +212,49 @@ class QwenESAGenerator:
             "Output the JSON now."
         )
 
+    def _build_executable_prompt(self, object_ids: list[str]) -> str:
+        """Prompt for an online, scene-grounded complete ESA."""
+
+        return (
+            "You are a robot manipulation planner. Inspect the image and task instruction. "
+            "Choose references only from the detected scene object IDs below and output ONLY JSON.\n"
+            f"Detected object IDs: {object_ids}\n\n"
+            "{\n"
+            '  "target_object_id": <one detected object ID>,\n'
+            '  "target_confidence": <number from 0 to 1>,\n'
+            '  "action_type": <one of ' + str(_names(ActionType)) + ">,\n"
+            '  "functional_region": {"semantic_part": <one of '
+            + str(DEFAULT_PART_VOCABULARY) + ">},\n"
+            '  "contact": {"mode": <one of ' + str(_names(ContactMode)) + ">},\n"
+            '  "force": {"objective": <one of ' + str(_names(ForceStrategy)) + ">},\n"
+            '  "desired_effect": {"predicate": <one of '
+            + str(_names(DesiredEffectPredicate))
+            + '>, "object": <detected object ID or "NONE">},\n'
+            '  "approach": {"direction_object_frame": [x,y,z], '
+            '"precontact_distance_m": <0.01..0.5>},\n'
+            '  "success_predicates": <list from ' + str(_pred_names(_SUCCESS_PREDICATES)) + ">,\n"
+            '  "failure_predicates": <list from ' + str(_pred_names(_FAILURE_PREDICATES)) + ">,\n"
+            '  "recovery": {"default": <one of ' + str(_names(RecoveryStrategy)) + ">}\n"
+            "}\n\n"
+            "Use only ontology values and detected object IDs. Keep success and failure predicates "
+            "disjoint. A grasp_and_lift action must include object_follows_gripper and use the "
+            "current side-grasp approach direction [-1, 0, 0]. Output JSON only."
+        )
+
     # -------------------------------------------------------------- generation
     @torch.no_grad()
-    def _run_model(self, image: Image.Image, instruction: str) -> str:
+    def _run_model(
+        self, image: Image.Image, instruction: str, prompt: str | None = None
+    ) -> str:
         messages = [
             {
                 "role": "user",
                 "content": [
                     {"type": "image", "image": image},
-                    {"type": "text", "text": f"Task instruction: {instruction}\n\n{self._prompt}"},
+                    {
+                        "type": "text",
+                        "text": f"Task instruction: {instruction}\n\n{prompt or self._prompt}",
+                    },
                 ],
             }
         ]
@@ -232,6 +296,38 @@ class QwenESAGenerator:
             errors=result.errors,
             raw_text=raw_text,
         )
+
+    def generate_executable(
+        self, image: Image.Image, instruction: str, object_ids: list[str]
+    ) -> GeneratedExecutableESA:
+        """Image + instruction + perceived candidates -> validated full ESA."""
+
+        candidates = list(dict.fromkeys(object_ids))
+        if not candidates:
+            return GeneratedExecutableESA(None, False, ["detected object candidate가 없음"])
+
+        raw_text = self._run_model(
+            image, instruction, prompt=self._build_executable_prompt(candidates)
+        )
+        parsed = _extract_json(raw_text)
+        if parsed is None:
+            return GeneratedExecutableESA(
+                None, False, ["JSON 파싱 실패"], raw_text=raw_text
+            )
+
+        try:
+            esa = compile_generated_executable(parsed, candidates)
+            validation = validate_esa(esa)
+            if not validation.valid:
+                return GeneratedExecutableESA(
+                    esa, False, validation.errors, raw_text=raw_text
+                )
+        except (KeyError, TypeError, ValueError) as exc:
+            return GeneratedExecutableESA(
+                None, False, [f"완전한 ESA 조립 실패: {exc}"], raw_text=raw_text
+            )
+
+        return GeneratedExecutableESA(esa, True, raw_text=raw_text)
 
 
 # ----------------------------------------------------------------- 파싱/정규화

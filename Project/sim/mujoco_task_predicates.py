@@ -42,17 +42,26 @@ def stack_stable(
     return bool(xy_aligned and height_ok and speed < 0.12)
 
 
-def button_activated(model: mujoco.MjModel, data: mujoco.MjData) -> bool:
-    return joint_position(model, data, "green_button_joint") <= -0.015
+def button_activated(
+    model: mujoco.MjModel, data: mujoco.MjData, joint_name: str = "green_button_joint"
+) -> bool:
+    return joint_position(model, data, joint_name) <= -0.015
 
 
-def drawer_open(model: mujoco.MjModel, data: mujoco.MjData) -> bool:
-    return joint_position(model, data, "drawer_slide_joint") >= 0.15
+def drawer_open(
+    model: mujoco.MjModel, data: mujoco.MjData, joint_name: str = "drawer_slide_joint"
+) -> bool:
+    return joint_position(model, data, joint_name) >= 0.15
 
 
-def peg_inserted(model: mujoco.MjModel, data: mujoco.MjData) -> bool:
-    peg = body_position(model, data, "yellow_peg")
-    hole = body_position(model, data, "square_hole_fixture")
+def peg_inserted(
+    model: mujoco.MjModel,
+    data: mujoco.MjData,
+    peg_body: str = "yellow_peg",
+    hole_body: str = "square_hole_fixture",
+) -> bool:
+    peg = body_position(model, data, peg_body)
+    hole = body_position(model, data, hole_body)
     return bool(np.linalg.norm(peg[:2] - hole[:2]) < 0.025 and peg[2] - hole[2] < 0.13)
 
 

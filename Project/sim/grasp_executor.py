@@ -32,6 +32,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from sim.esa_label_utils import approach_direction_from_trajectory
 from sim.mujoco_reachability import check_side_grasp_reachability, solve_tcp_ik
+from sim.mujoco_video_recorder import record_simulation_step
 
 _ARM_JOINTS = ("joint1", "joint2", "joint3", "joint4", "joint5", "joint6")
 _ARM_ACTUATORS = ("a1", "a2", "a3", "a4", "a5", "a6")
@@ -108,6 +109,7 @@ class GraspExecutor:
             mujoco.mj_forward(self.model, self.data)
             self.data.qfrc_applied[self.arm_dofs] = self.data.qfrc_bias[self.arm_dofs]
             mujoco.mj_step(self.model, self.data)
+            record_simulation_step(self.model, self.data)
             if record is not None and i % record_every == 0:
                 record.append(self.data.site_xpos[self.tcp_site].copy().tolist())
 
@@ -116,6 +118,7 @@ class GraspExecutor:
             mujoco.mj_forward(self.model, self.data)
             self.data.qfrc_applied[self.arm_dofs] = self.data.qfrc_bias[self.arm_dofs]
             mujoco.mj_step(self.model, self.data)
+            record_simulation_step(self.model, self.data)
 
     def _block_pos(self, block: str) -> np.ndarray:
         bid = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_BODY, block)
@@ -127,8 +130,18 @@ class GraspExecutor:
         return left > threshold and right > threshold
 
     # -------------------------------------------------------------- 전체 grasp
-    def execute_grasp(self, block: str, lift_threshold: float = 0.05) -> GraspResult:
-        mujoco.mj_resetDataKeyframe(self.model, self.data, 0)
+    def execute_grasp(
+        self,
+        block: str,
+        lift_threshold: float = 0.05,
+        pregrasp_distance_m: float = _PREGRASP_OFFSET_X,
+        gripper_close: tuple[float, float] = _GRIPPER_CLOSE,
+        reset_scene: bool = True,
+    ) -> GraspResult:
+        # Standalone checks start from keyframe 0. Integrated callers must retain
+        # their configured scenario/object positions.
+        if reset_scene:
+            mujoco.mj_resetDataKeyframe(self.model, self.data, 0)
         for act, q in zip(self.arm_act, self.data.qpos[self.arm_qadr]):
             self.data.ctrl[act] = q
         self._set_gripper(_GRIPPER_OPEN)
@@ -150,8 +163,8 @@ class GraspExecutor:
                 grasp_ik_pos_err_mm=err_mm, reached_block=False, reason=reach.reason,
             )
 
-        # 1) pregrasp: 블록 뒤(-x) 0.14m, tool +x가 블록을 향함
-        pregrasp = block_pos_start - np.array([_PREGRASP_OFFSET_X, 0.0, 0.0])
+        # 1) pregrasp: 블록 뒤(-x) ESA 거리, tool +x가 블록을 향함
+        pregrasp = block_pos_start - np.array([pregrasp_distance_m, 0.0, 0.0])
         self._drive_to(pregrasp, _SIDE_GRASP_ROT, steps=600)
 
         # 2) 접근: 블록 중심으로 (+x 수평 이동, TCP 궤적 기록 -> approach 방향)
@@ -163,7 +176,7 @@ class GraspExecutor:
         reached_block = tcp_block_dist < 0.08
 
         # 3) 닫기 (force grasp)
-        self._set_gripper(_GRIPPER_CLOSE)
+        self._set_gripper(gripper_close)
         self._settle(300)
         bilateral = self._bilateral_contact()
 
